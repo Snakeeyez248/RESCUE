@@ -1,0 +1,54 @@
+#!/system/bin/sh
+# RESCUE Helper - Run from TWRP terminal
+# Usage: /sdcard/help
+
+echo ""
+echo "================================"
+echo "  RESCUE v1.0 Helper"
+echo "================================"
+echo ""
+
+# Check for main script - Priority: Module > /sdcard/rescue/
+MODULE_SCRIPT="/data/adb/modules/rescue/rescue"
+PORTABLE_SCRIPT="/sdcard/rescue/rescue"
+
+if [ -f "$MODULE_SCRIPT" ]; then
+  SCRIPT_DIR="/data/adb/modules/rescue"
+  echo "[INFO] Found module installation"
+elif [ -f "$PORTABLE_SCRIPT" ]; then
+  SCRIPT_DIR="/sdcard/rescue"
+  echo "[INFO] Found portable installation"
+else
+  echo "[ERROR] Main script not found!"
+  echo ""
+  echo "[INFO] Please do one of the following:"
+  echo "  Option 1 (Module): Install RESCUE via Magisk/KernelSU"
+  echo "  Option 2 (Portable): Copy rescue folder to /sdcard/"
+  echo ""
+  echo "[INFO] Expected locations:"
+  echo "  $MODULE_SCRIPT"
+  echo "  $PORTABLE_SCRIPT"
+  exit 1
+fi
+
+echo "[INFO] Script directory: $SCRIPT_DIR"
+echo ""
+
+# Check /data decryption
+if [ ! -r "/data/data" ]; then
+  echo "[ERROR] /data not decrypted!"
+  echo ""
+  echo "[INFO] In TWRP:"
+  echo "  1. Go to Wipe → Format Data"
+  echo "  2. Type 'yes' to confirm"
+  echo "  3. Reboot to Recovery"
+  echo "  4. Enter your PIN/Pattern"
+  echo "  5. Run /sdcard/help again"
+  exit 1
+fi
+
+echo "[INFO] Starting RESCUE backup..."
+echo ""
+
+# Run main script from its directory
+sh "$SCRIPT_DIR/rescue"

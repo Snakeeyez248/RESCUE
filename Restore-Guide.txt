@@ -1,0 +1,16 @@
+================================
+  RESCUE v1.0 - Restore Instructions
+================================
+
+1. Flash ROM (this wiped your data)
+2. Re-root your device (Magisk/KernelSU)
+3. Install Android-DataBackup app:
+   → Use the included APK: DataBackup.apk
+   → Or download from GitHub
+4. Open Android-DataBackup app
+5. Grant root permissions
+6. Set backup location to your backup folder
+7. Tap "Scan" → Select apps → Tap "Restore"
+8. Wait for completion
+
+================================

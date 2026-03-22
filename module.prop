@@ -1,0 +1,6 @@
+id=rescue
+name=RESCUE
+version=v1.0
+versionCode=1
+author=GhulamQadar
+description=Recovery Engine for Saving Critical User Elements - TWRP backup tool compatible with Android-DataBackup

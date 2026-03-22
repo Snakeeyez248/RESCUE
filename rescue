@@ -1,0 +1,603 @@
+#!/system/bin/sh
+# rescue - Recovery Engine for Saving Critical User Elements
+
+# === GET SCRIPT DIRECTORY ===
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# === FIND EXTERNAL FILES (Priority: Module > /sdcard/rescue/) ===
+MODULE_DIR="/data/adb/modules/rescue"
+PORTABLE_DIR="/sdcard/rescue"
+
+# Find exclude file
+if [ -f "$MODULE_DIR/exclude" ]; then
+  EXCLUDE_FILE="$MODULE_DIR/exclude"
+elif [ -f "$PORTABLE_DIR/exclude" ]; then
+  EXCLUDE_FILE="$PORTABLE_DIR/exclude"
+else
+  EXCLUDE_FILE="$SCRIPT_DIR/exclude"
+fi
+
+# Find DataBackup APK
+if [ -f "$MODULE_DIR/DataBackup.apk" ]; then
+  DATABACKUP_APK="$MODULE_DIR/DataBackup.apk"
+elif [ -f "$PORTABLE_DIR/DataBackup.apk" ]; then
+  DATABACKUP_APK="$PORTABLE_DIR/DataBackup.apk"
+else
+  DATABACKUP_APK="$SCRIPT_DIR/DataBackup.apk"
+fi
+
+# Find Restore Guide
+if [ -f "$MODULE_DIR/Restore-Guide.txt" ]; then
+  RESTORE_GUIDE="$MODULE_DIR/Restore-Guide.txt"
+elif [ -f "$PORTABLE_DIR/Restore-Guide.txt" ]; then
+  RESTORE_GUIDE="$PORTABLE_DIR/Restore-Guide.txt"
+else
+  RESTORE_GUIDE="$SCRIPT_DIR/Restore-Guide.txt"
+fi
+
+# === TEMP FILES (Delete at START if exist, then create new) ===
+LOG_FILE="/tmp/rescue-log.txt"
+APP_LIST_FILE="/tmp/rescue_apps_$$.txt"
+FILTERED_FILE="/tmp/rescue_filtered_$$.txt"
+
+# Clean old temp files from previous runs
+rm -f /tmp/rescue_apps_*.txt /tmp/rescue_filtered_*.txt 2>/dev/null
+
+# === CONFIGURATION ===
+DEFAULT_BACKUP_DIR="/sdcard/DataBackup"
+COMPRESSION_TYPE="tar"
+# ===================
+
+# Logging functions
+log_msg() { echo "[INFO] $1" >> "$LOG_FILE"; }
+log_warn_msg() { echo "[WARN] $1" >> "$LOG_FILE"; }
+log_err_msg() { echo "[ERROR] $1" >> "$LOG_FILE"; }
+
+# Initialize log (fresh start)
+echo "=== RESCUE v1.0 Log ===" > "$LOG_FILE"
+echo "Started: $(date)" >> "$LOG_FILE"
+echo "Script Directory: $SCRIPT_DIR" >> "$LOG_FILE"
+echo "Exclude File: $EXCLUDE_FILE" >> "$LOG_FILE"
+echo "DataBackup APK: $DATABACKUP_APK" >> "$LOG_FILE"
+echo "Restore Guide: $RESTORE_GUIDE" >> "$LOG_FILE"
+
+# === WELCOME BANNER ===
+echo ""
+echo "================================"
+echo "  RESCUE v1.0"
+echo "  Recovery Engine for Saving Critical User Elements"
+echo "================================"
+echo ""
+
+# === PRE-FLIGHT CHECKS ===
+if [ ! -r "/data/data" ]; then
+  echo "[ERROR] /data not decrypted!"
+  echo "[INFO] In TWRP: Wipe → Format Data → Reboot Recovery → Enter PIN"
+  exit 1
+fi
+
+# === BACKUP DIRECTORY SELECTION ===
+echo "[STEP] Backup Location"
+echo "Default: $DEFAULT_BACKUP_DIR"
+
+while true; do
+  echo -n "Change directory? (y/n): "
+  read change_dir
+  
+  case "$change_dir" in
+    y|Y)
+      while true; do
+        echo -n "Enter full backup path: "
+        read BACKUP_DIR
+        
+        if [ ! -d "$BACKUP_DIR" ]; then
+          echo "[ERROR] Directory does not exist: $BACKUP_DIR"
+          continue
+        fi
+        
+        if [ ! -w "$BACKUP_DIR" ]; then
+          echo "[ERROR] Directory not writable: $BACKUP_DIR"
+          continue
+        fi
+        
+        echo "[INFO] Using directory: $BACKUP_DIR"
+        break 2
+        ;;
+    
+    n|N)
+      BACKUP_DIR="$DEFAULT_BACKUP_DIR"
+      mkdir -p "$BACKUP_DIR/apps"
+      echo "[INFO] Using default: $BACKUP_DIR"
+      break
+      ;;
+    
+    *)
+      echo "[ERROR] Invalid choice. Please enter 'y' or 'n'."
+      ;;
+  esac
+done
+
+echo "[INFO] Backup location: $BACKUP_DIR"
+log_msg "Backup location: $BACKUP_DIR"
+
+# === FAST APP DETECTION ===
+echo "[INFO] Scanning for user apps..."
+> "$APP_LIST_FILE"
+
+for hash_dir in /data/app/*; do
+  [ -d "$hash_dir" ] || continue
+  
+  for pkg_dir in "$hash_dir"/*; do
+    [ -d "$pkg_dir" ] || continue
+    
+    dir_name=$(basename "$pkg_dir")
+    
+    # Extract package name (before first separator)
+    package=$(echo "$dir_name" | cut -d'-' -f1)
+    [ -z "$package" ] && package=$(echo "$dir_name" | cut -d'.' -f1)
+    [ -z "$package" ] && package=$(echo "$dir_name" | cut -d'_' -f1)
+    
+    # Verify /data/data exists
+    [ -n "$package" ] && [ -d "/data/data/$package" ] && echo "$package" >> "$APP_LIST_FILE"
+  done
+done
+
+# Remove duplicates
+sort -u "$APP_LIST_FILE" > "${APP_LIST_FILE}.tmp"
+mv "${APP_LIST_FILE}.tmp" "$APP_LIST_FILE"
+
+BEFORE_COUNT=$(wc -l < "$APP_LIST_FILE" | tr -d ' ')
+echo "[INFO] Total apps found: $BEFORE_COUNT"
+echo ""
+
+# === ASK USER ABOUT EXCLUDES ===
+echo "================================"
+echo "  Exclude System Apps?"
+echo "================================"
+echo ""
+echo "System apps include: Google apps, MIUI apps, Xiaomi apps, Android system apps"
+echo ""
+echo "⚠️  WARNING:"
+echo "If you exclude these apps, data from them will be lost after ROM flash."
+echo "Example: Notes in MIUI Notes, Alarms in Clock app, etc."
+echo ""
+
+while true; do
+  echo -n "Exclude system/pre-installed apps? (y/n): "
+  read exclude_choice
+  
+  case "$exclude_choice" in
+    y|Y)
+      echo ""
+      echo "[INFO] Applying exclude filters..."
+      
+      # Load exclude logic
+      if [ -f "$EXCLUDE_FILE" ]; then
+        . "$EXCLUDE_FILE"
+        log_msg "Loaded exclude logic from $EXCLUDE_FILE"
+      else
+        echo "[WARN] Exclude file not found at $EXCLUDE_FILE"
+        echo "[INFO] Using minimal defaults"
+        should_exclude() {
+          case "$1" in
+            com.google.android.gms|com.google.android.gsf|com.android.vending) return 0 ;;
+            *) return 1 ;;
+          esac
+        }
+      fi
+      
+      # Apply excludes
+      EXCLUDED_COUNT=0
+      > "$FILTERED_FILE"
+      while read package; do
+        [ -z "$package" ] && continue
+        if should_exclude "$package"; then
+          EXCLUDED_COUNT=$((EXCLUDED_COUNT + 1))
+        else
+          echo "$package" >> "$FILTERED_FILE"
+        fi
+      done < "$APP_LIST_FILE"
+      
+      echo "[INFO] Excluded $EXCLUDED_COUNT system apps"
+      break
+      ;;
+    
+    n|N)
+      echo ""
+      echo "[INFO] Backing up ALL $BEFORE_COUNT apps (no excludes)"
+      cp "$APP_LIST_FILE" "$FILTERED_FILE"
+      break
+      ;;
+    
+    *)
+      echo "[ERROR] Invalid choice. Please enter 'y' or 'n'."
+      echo ""
+      ;;
+  esac
+done
+
+TOTAL=$(wc -l < "$FILTERED_FILE" | tr -d ' ')
+echo "[INFO] Apps to backup: $TOTAL"
+log_msg "Apps to backup: $TOTAL"
+
+# === SIZE ESTIMATION ===
+echo ""
+
+while true; do
+  echo -n "Estimate backup size? (y/n): "
+  read do_estimate
+  
+  case "$do_estimate" in
+    y|Y)
+      echo "[INFO] Estimating size... (may take a couple of minutes)"
+      log_msg "Size estimation: Started"
+      
+      START_TIME=$(date +%s)
+      ESTIMATED_SIZE=0
+      
+      while read package; do
+        [ -z "$package" ] && continue
+        
+        # Data directory (/data/data)
+        if [ -d "/data/data/$package" ]; then
+          size=$(du -sk "/data/data/$package" 2>/dev/null | cut -f1)
+          [ -n "$size" ] && ESTIMATED_SIZE=$((ESTIMATED_SIZE + size))
+        fi
+        
+        # User directory (/data/user/0)
+        if [ -d "/data/user/0/$package" ]; then
+          size=$(du -sk "/data/user/0/$package" 2>/dev/null | cut -f1)
+          [ -n "$size" ] && ESTIMATED_SIZE=$((ESTIMATED_SIZE + size))
+        fi
+        
+        # User DE directory
+        if [ -d "/data/user_de/0/$package" ]; then
+          size=$(du -sk "/data/user_de/0/$package" 2>/dev/null | cut -f1)
+          [ -n "$size" ] && ESTIMATED_SIZE=$((ESTIMATED_SIZE + size))
+        fi
+        
+        # APK files
+        for hash_dir in /data/app/*; do
+          [ -d "$hash_dir" ] || continue
+          for pkg_dir in "$hash_dir"/*; do
+            if [ -d "$pkg_dir" ]; then
+              dir_name=$(basename "$pkg_dir")
+              case "$dir_name" in
+                ${package}-*)
+                  for apk in "$pkg_dir"/*.apk; do
+                    if [ -f "$apk" ]; then
+                      apk_size=$(du -sk "$apk" 2>/dev/null | cut -f1)
+                      [ -n "$apk_size" ] && ESTIMATED_SIZE=$((ESTIMATED_SIZE + apk_size))
+                    fi
+                  done
+                  break 2
+                  ;;
+              esac
+            fi
+          done
+        done
+        
+        # OBB files
+        if [ -d "/sdcard/Android/obb/$package" ]; then
+          size=$(du -sk "/sdcard/Android/obb/$package" 2>/dev/null | cut -f1)
+          [ -n "$size" ] && ESTIMATED_SIZE=$((ESTIMATED_SIZE + size))
+        fi
+        
+        # Media files
+        if [ -d "/sdcard/Android/media/$package" ]; then
+          size=$(du -sk "/sdcard/Android/media/$package" 2>/dev/null | cut -f1)
+          [ -n "$size" ] && ESTIMATED_SIZE=$((ESTIMATED_SIZE + size))
+        fi
+      done < "$FILTERED_FILE"
+      
+      END_TIME=$(date +%s)
+      ELAPSED=$((END_TIME - START_TIME))
+      
+      ESTIMATED_MB=$((ESTIMATED_SIZE / 1024))
+      
+      echo "[INFO] Estimation complete: ~$ESTIMATED_MB MB (took ${ELAPSED} seconds)"
+      log_msg "Estimated backup size: ~$ESTIMATED_MB MB (${ELAPSED}s)"
+      
+      # Check space
+      AVAILABLE_KB=$(df "$BACKUP_DIR" | tail -1 | awk '{print $4}')
+      AVAILABLE_MB=$((AVAILABLE_KB / 1024))
+      REQUIRED_MB=$((ESTIMATED_MB * 3 / 2))
+      
+      echo "[INFO] Available space: $AVAILABLE_MB MB"
+      echo "[INFO] Required space (with 50% buffer): $REQUIRED_MB MB"
+      
+      if [ $AVAILABLE_MB -lt $REQUIRED_MB ]; then
+        echo "[WARN] WARNING: Not enough space!"
+        echo "[WARN] Available: $AVAILABLE_MB MB, Need: $REQUIRED_MB MB"
+        
+        while true; do
+          echo -n "Proceed anyway? (y/n): "
+          read proceed
+          
+          case "$proceed" in
+            y|Y)
+              break
+              ;;
+            n|N)
+              echo "[INFO] Backup cancelled"
+              rm -f "$APP_LIST_FILE" "$FILTERED_FILE" "$LOG_FILE"
+              exit 0
+              ;;
+            *)
+              echo "[ERROR] Invalid choice. Please enter 'y' or 'n'."
+              ;;
+          esac
+        done
+      fi
+      
+      # Final confirmation
+      echo ""
+      echo "[STEP] Confirmation"
+      echo "================================"
+      echo "Apps to backup: $TOTAL"
+      echo "Estimated size: ~$ESTIMATED_MB MB"
+      echo "Backup location: $BACKUP_DIR"
+      echo "================================"
+      
+      while true; do
+        echo -n "Proceed with backup? (y/n): "
+        read confirm
+        
+        case "$confirm" in
+          y|Y)
+            break 2
+            ;;
+          n|N)
+            echo "[INFO] Backup cancelled"
+            rm -f "$APP_LIST_FILE" "$FILTERED_FILE" "$LOG_FILE"
+            exit 0
+            ;;
+          *)
+            echo "[ERROR] Invalid choice. Please enter 'y' or 'n'."
+            ;;
+        esac
+      done
+      ;;
+    
+    n|N)
+      log_msg "Size estimation: Skipped"
+      echo "[INFO] Skipping size estimation"
+      break
+      ;;
+    
+    *)
+      echo "[ERROR] Invalid choice. Please enter 'y' or 'n'."
+      echo ""
+      ;;
+  esac
+done
+
+# === BACKUP PROCESS ===
+echo ""
+echo "[STEP] Starting backup..."
+echo ""
+
+COUNT=0
+SUCCESS=0
+EMPTY_OBB=0
+EMPTY_MEDIA=0
+
+while read package; do
+  [ -z "$package" ] && continue
+  [ ! -d "/data/data/$package" ] && continue
+  
+  COUNT=$((COUNT + 1))
+  
+  APP_DIR="$BACKUP_DIR/apps/$package/user_0"
+  mkdir -p "$APP_DIR"
+  
+  # === APK (/data/app/<package>-<hash>/) ===
+  APK_DIR=""
+  for hash_dir in /data/app/*; do
+    [ -d "$hash_dir" ] || continue
+    for pkg_dir in "$hash_dir"/*; do
+      if [ -d "$pkg_dir" ]; then
+        dir_name=$(basename "$pkg_dir")
+        case "$dir_name" in
+          ${package}-*)
+            APK_DIR="$pkg_dir"
+            break 2
+            ;;
+        esac
+      fi
+    done
+  done
+  
+  APK_COUNT=0
+  if [ -n "$APK_DIR" ]; then
+    for apk in "$APK_DIR"/*.apk; do
+      if [ -f "$apk" ]; then
+        apk_name=$(basename "$apk")
+        cp "$apk" "$APP_DIR/" 2>/dev/null && APK_COUNT=$((APK_COUNT + 1))
+      fi
+    done
+    
+    if [ $APK_COUNT -gt 0 ]; then
+      cd "$APP_DIR" && tar -cf apk.tar *.apk 2>/dev/null && rm -f *.apk && cd /
+      log_msg "$package: APK $APK_COUNT files"
+    else
+      tar -cf "$APP_DIR/apk.tar" -T /dev/null 2>/dev/null
+    fi
+  else
+    tar -cf "$APP_DIR/apk.tar" -T /dev/null 2>/dev/null
+  fi
+  
+  # === DATA (/data/data/<package>/) ===
+  if [ -d "/data/data/$package" ]; then
+    tar -cf "$APP_DIR/data.tar" -C /data/data "$package" 2>/dev/null
+    log_msg "$package: Data OK"
+  else
+    tar -cf "$APP_DIR/data.tar" -T /dev/null 2>/dev/null
+  fi
+  
+  # === USER (/data/user/0/<package>/) ===
+  if [ -d "/data/user/0/$package" ]; then
+    tar -cf "$APP_DIR/user.tar" -C /data/user/0 "$package" 2>/dev/null
+    log_msg "$package: User OK"
+  else
+    tar -cf "$APP_DIR/user.tar" -T /dev/null 2>/dev/null
+  fi
+  
+  # === USER_DE (/data/user_de/0/<package>/) ===
+  if [ -d "/data/user_de/0/$package" ]; then
+    tar -cf "$APP_DIR/user_de.tar" -C /data/user_de/0 "$package" 2>/dev/null
+    log_msg "$package: User_DE OK"
+  else
+    tar -cf "$APP_DIR/user_de.tar" -T /dev/null 2>/dev/null
+  fi
+  
+  # === OBB (/sdcard/Android/obb/<package>/) ===
+  if [ -d "/sdcard/Android/obb/$package" ]; then
+    tar -cf "$APP_DIR/obb.tar" -C /sdcard/Android/obb "$package" 2>/dev/null
+    log_msg "$package: OBB OK"
+  else
+    tar -cf "$APP_DIR/obb.tar" -T /dev/null 2>/dev/null
+    EMPTY_OBB=$((EMPTY_OBB + 1))
+  fi
+  
+  # === MEDIA (/sdcard/Android/media/<package>/) ===
+  if [ -d "/sdcard/Android/media/$package" ]; then
+    tar -cf "$APP_DIR/media.tar" -C /sdcard/Android/media "$package" 2>/dev/null
+    log_msg "$package: Media OK"
+  else
+    tar -cf "$APP_DIR/media.tar" -T /dev/null 2>/dev/null
+    EMPTY_MEDIA=$((EMPTY_MEDIA + 1))
+  fi
+  
+  # === METADATA ===
+  UID=$(ls -ld "/data/data/$package" 2>/dev/null | awk '{print $3}' | grep -o 'u[0-9_]*' | head -1 || echo "u0_a0")
+  UID_NUM=$(echo "$UID" | sed 's/u0_a//' | sed 's/u//' | grep -o '[0-9]*' | head -1 || echo "0")
+  [ -z "$UID_NUM" ] && UID_NUM="0"
+  
+  VERSION_NAME=$(dumpsys package "$package" 2>/dev/null | grep "versionName" | head -1 | cut -d'=' -f2 || echo "1.0")
+  VERSION_CODE=$(dumpsys package "$package" 2>/dev/null | grep "versionCode" | head -1 | cut -d'=' -f2 | cut -d' ' -f1 || echo "1")
+  FIRST_INSTALL=$(dumpsys package "$package" 2>/dev/null | grep "firstInstallTime" | cut -d'=' -f2 || echo "0")
+  LAST_UPDATE=$(dumpsys package "$package" 2>/dev/null | grep "lastUpdateTime" | cut -d'=' -f2 || echo "0")
+  
+  APK_SIZE=$(stat -c%s "$APP_DIR/apk.tar" 2>/dev/null || echo 0)
+  DATA_SIZE=$(stat -c%s "$APP_DIR/data.tar" 2>/dev/null || echo 0)
+  
+  cat > "$APP_DIR/package_restore_config.json" << EOF
+{
+  "dataStates": {
+    "apkState": "Selected",
+    "dataState": "Selected",
+    "mediaState": "Selected",
+    "obbState": "Selected",
+    "permissionState": "Selected",
+    "ssaidState": "NotSelected",
+    "userDeState": "Selected",
+    "userState": "Selected"
+  },
+  "dataStats": {
+    "apkBytes": $APK_SIZE,
+    "dataBytes": $DATA_SIZE,
+    "externalBytes": 0
+  },
+  "displayStats": {
+    "apkDisplay": "$(du -h "$APP_DIR/apk.tar" 2>/dev/null | cut -f1 || echo "0B")",
+    "dataDisplay": "$(du -h "$APP_DIR/data.tar" 2>/dev/null | cut -f1 || echo "0B")"
+  },
+  "extraInfo": {
+    "activated": true,
+    "blocked": false,
+    "enabled": true,
+    "firstUpdated": $FIRST_INSTALL,
+    "hasKeystore": false,
+    "lastBackupTime": $(date +%s),
+    "permissions": [],
+    "ssaid": "",
+    "uid": $UID_NUM
+  },
+  "indexInfo": {
+    "backupDir": "$APP_DIR",
+    "cloud": "",
+    "compressionType": "$COMPRESSION_TYPE",
+    "opType": "BACKUP",
+    "packageName": "$package",
+    "preserveId": false,
+    "userId": 0
+  },
+  "packageInfo": {
+    "firstInstallTime": $FIRST_INSTALL,
+    "lastUpdateTime": $LAST_UPDATE,
+    "flags": 0,
+    "label": "$package",
+    "versionCode": $VERSION_CODE,
+    "versionName": "$VERSION_NAME"
+  },
+  "storageStats": {
+    "appBytes": $APK_SIZE,
+    "cacheBytes": 0,
+    "dataBytes": $DATA_SIZE,
+    "externalCacheBytes": 0
+  }
+}
+EOF
+  
+  SUCCESS=$((SUCCESS + 1))
+  echo "[$COUNT/$TOTAL] $package"
+  
+done < "$FILTERED_FILE"
+
+# === FINALIZE ===
+touch "$BACKUP_DIR/.nomedia"
+
+# === COPY DATABACKUP APK ===
+if [ -f "$DATABACKUP_APK" ]; then
+  cp "$DATABACKUP_APK" "$BACKUP_DIR/DataBackup.apk" 2>/dev/null
+  echo "[INFO] DataBackup.apk copied to backup folder"
+  log_msg "DataBackup.apk copied to $BACKUP_DIR/DataBackup.apk"
+else
+  echo "[WARN] DataBackup.apk not found at $DATABACKUP_APK"
+  log_msg "DataBackup.apk not found"
+fi
+
+# === COPY RESTORE GUIDE ===
+if [ -f "$RESTORE_GUIDE" ]; then
+  cp "$RESTORE_GUIDE" "$BACKUP_DIR/Restore-Guide.txt" 2>/dev/null
+  echo "[INFO] Restore-Guide.txt copied to backup folder"
+  log_msg "Restore-Guide.txt copied to $BACKUP_DIR/Restore-Guide.txt"
+else
+  echo "[WARN] Restore-Guide.txt not found at $RESTORE_GUIDE"
+  log_msg "Restore-Guide.txt not found"
+fi
+
+# === CLEANUP TEMP FILES ===
+rm -f "$APP_LIST_FILE" "$FILTERED_FILE"
+
+# === SUMMARY ===
+echo ""
+echo "================================"
+echo "  Backup Complete!"
+echo "================================"
+echo ""
+echo "[INFO] Location: $BACKUP_DIR"
+echo "[INFO] Processed: $COUNT apps"
+echo "[INFO] Successful: $SUCCESS apps"
+
+if [ $EMPTY_OBB -gt 0 ] || [ $EMPTY_MEDIA -gt 0 ]; then
+  echo "[INFO] Note: $EMPTY_OBB apps had no OBB, $EMPTY_MEDIA apps had no media (normal)"
+fi
+
+echo ""
+echo "[INFO] Log file: $LOG_FILE (temporary, deleted on reboot)"
+echo "[INFO] View log: cat $LOG_FILE"
+echo ""
+echo "[INFO] Next steps:"
+echo "[INFO] 1. Copy $BACKUP_DIR to external storage or PC"
+echo "[INFO] 2. Flash ROM (this will wipe /data)"
+echo "[INFO] 3. After flashing, read restore instructions at:"
+echo "[INFO]    $BACKUP_DIR/Restore-Guide.txt"
+echo ""
+echo "================================"
+echo "  IMPORTANT: Do not lose this backup folder!"
+echo "  All restore instructions are in Restore-Guide.txt"
+echo "================================"
+
+exit 0

@@ -1,0 +1,73 @@
+# RESCUE Exclude Logic
+# Source this file: . /sdcard/RESCUE/exclude
+
+should_exclude() {
+  local package="$1"
+  
+  # === GOOGLE SYSTEM APPS ===
+  case "$package" in
+    com.google.android.apps.*) return 0 ;;
+    com.google.android.as*) return 0 ;;
+    com.google.android.captiveportallogin) return 0 ;;
+    com.google.android.contactkeys) return 0 ;;
+    com.google.android.modulemetadata) return 0 ;;
+    com.google.android.networkstack) return 0 ;;
+    com.google.android.projection.gearhead) return 0 ;;
+    com.google.android.safetycore) return 0 ;;
+    com.google.android.trichromelibrary*) return 0 ;;
+    com.google.mainline.*) return 0 ;;
+    com.google.ambient.streaming) return 0 ;;
+    com.google.android.gms|com.google.android.gsf) return 0 ;;
+    com.google.android.contacts|com.google.android.dialer) return 0 ;;
+    com.google.android.documentsui|com.google.android.gm) return 0 ;;
+    com.google.android.googlequicksearchbox) return 0 ;;
+    com.google.android.inputmethod.latin) return 0 ;;
+    com.google.android.marvin.talkback) return 0 ;;
+    com.google.android.tts|com.google.android.webview) return 0 ;;
+    com.google.android.apps.adm) return 0 ;;
+    com.google.android.apps.nbu.files) return 0 ;;
+    com.google.android.apps.translate) return 0 ;;
+  esac
+  
+  # === MIUI SYSTEM APPS ===
+  case "$package" in
+    com.miui.analytics|com.miui.calculator|com.miui.cleaner) return 0 ;;
+    com.miui.compass|com.miui.fm|com.miui.gallery) return 0 ;;
+    com.miui.global.packageinstaller|com.miui.global.shop) return 0 ;;
+    com.miui.home|com.miui.mediaeditor|com.miui.miwallpaper) return 0 ;;
+    com.miui.msa.global|com.miui.notes|com.miui.player) return 0 ;;
+    com.miui.screenrecorder|com.miui.securitycenter) return 0 ;;
+    com.miui.videoplayer) return 0 ;;
+    com.mi.appfinder|com.mi.globalminusscreen) return 0 ;;
+  esac
+  
+  # === XIAOMI SYSTEM APPS ===
+  case "$package" in
+    com.xiaomi.account|com.xiaomi.aicr|com.xiaomi.calander) return 0 ;;
+    com.xiaomi.discover|com.xiaomi.glgm|com.xiaomi.mi_connect_service) return 0 ;;
+    com.xiaomi.mipicks|com.xiaomi.xmsf) return 0 ;;
+  esac
+  
+  # === AOSP/ANDROID SYSTEM APPS ===
+  case "$package" in
+    android.*) return 0 ;;
+    com.android.chrome|com.android.deskclock|com.android.soundrecorder) return 0 ;;
+    com.android.thememanager|com.android.vending) return 0 ;;
+  esac
+  
+  # === OVERLAY/VENDOR PACKAGES ===
+  case "$package" in
+    *.overlay*|dan.overlay*) return 0 ;;
+    android.autoinstalls.config.*) return 0 ;;
+  esac
+  
+  # === BACKUP/ROOT APPS (Don't backup ourselves) ===
+  case "$package" in
+    com.xayah.databackup*) return 0 ;;
+    org.swiftbackup.swiftbackup|org.swiftapps.swiftbackup) return 0 ;;
+    com.topjohnwu.magisk) return 0 ;;
+  esac
+  
+  # Default: don't exclude
+  return 1
+}
