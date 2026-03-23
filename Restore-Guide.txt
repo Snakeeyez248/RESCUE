@@ -1,16 +1,100 @@
-================================
-  RESCUE v1.0 - Restore Instructions
-================================
+================================================================================
+  RESCUE - Restore Instructions
+  Recovery Engine for Saving Critical User Elements
+================================================================================
 
-1. Flash ROM (this wiped your data)
-2. Re-root your device (Magisk/KernelSU)
-3. Install Android-DataBackup app:
-   → Use the included APK: DataBackup.apk
-   → Or download from GitHub
-4. Open Android-DataBackup app
-5. Grant root permissions
-6. Set backup location to your backup folder
-7. Tap "Scan" → Select apps → Tap "Restore"
-8. Wait for completion
+QUICK START:
+------------
+1. Flash new ROM (wipes data)
+2. Root device (Magisk/KernelSU)
+3. Install Android-DataBackup app (use DataBackup.apk from backup folder)
+4. Open app → Grant root → Set backup location to /sdcard/DataBackup/
+5. Tap Scan → Select apps → Tap Restore → Wait for completion
 
-================================
+================================================================================
+IF APPS DON'T SHOW IN RESTORE LIST:
+================================================================================
+
+1. Tap "Restore" on home screen
+2. Look for Reload option
+3. Toggle OFF "Dump APK"
+4. Set Version to "Current"
+5. Tap Reload (bottom-right)
+6. Go back → Select "Apps"
+7. Tap ⋮ (top-right) → Refresh
+8. Apps should now appear
+
+================================================================================
+⚠️ IMPORTANT WARNINGS:
+================================================================================
+
+DO NOT RESTORE APPS LIKE THESE (may break your phone):
+  ✗ com.google.android.gms          (Play Services)
+  ✗ com.google.android.gsf          (Services Framework)
+  ✗ com.android.vending             (Play Store)
+  ✗ com.miui.*                      (MIUI System Apps)
+  ✗ com.xiaomi.*                    (Xiaomi System Apps)
+  ✗ com.android.*                   (AOSP System Apps)
+
+SAFE TO RESTORE:
+  ✓ WhatsApp, Telegram, Signal, etc.
+  ✓ Games, Social Media, Productivity apps
+  ✓ Any app YOU installed from Play Store
+
+================================================================================
+WHY APP NAMES DON'T SHOW DURING RESTORE:
+================================================================================
+
+You will see: com.whatsapp
+Not: WhatsApp
+
+THIS IS NORMAL! Reason:
+- Backup was made in TWRP (no package manager)
+- Only package names are stored, not app labels
+- After restore, app names will return automatically
+
+How to identify apps:
+  com.whatsapp        → WhatsApp
+  org.telegram.*      → Telegram
+  com.instagram.*     → Instagram
+  com.spotify.music   → Spotify
+  com.twitter.android → Twitter/X
+
+When in doubt: Skip it. Better safe than sorry.
+
+================================================================================
+AFTER RESTORE:
+================================================================================
+
+1. Reboot your device
+2. Open restored apps to verify data
+3. Update apps via Play Store
+4. Re-login to apps if required (banking, social media)
+5. Keep backup for 1 week as safety net
+
+================================================================================
+TROUBLESHOOTING:
+================================================================================
+
+App crashes after restore?
+  → Clear app data: Settings → Apps → [App] → Clear Data
+
+Restore stuck at X%?
+  → Wait 10-15 min → Check storage space → Retry in batches
+
+"Permission denied" error?
+  → Grant root to Android-DataBackup in Magisk/KernelSU
+
+Google apps crashing?
+  → You restored system apps! Uninstall updates → Clear data → Reboot
+
+================================================================================
+NEED HELP?
+================================================================================
+
+GitHub: https://github.com/Snakeeyez248/RESCUE
+Issues: Report bugs or ask questions there
+
+Made with ❤️ by GhulamQadar
+"Because losing data should never be an option."
+================================================================================
